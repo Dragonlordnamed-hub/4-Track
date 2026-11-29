@@ -1,4 +1,9 @@
 .git
+.github
 wrangler.jsonc
 README.md
+CLAUDE.md
 .assetsignore
+.gitignore
+tools
+ios

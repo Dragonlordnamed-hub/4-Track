@@ -1,1 +1,5 @@
 r*.png
+ios/build/
+ios/*.xcodeproj/
+*.ipa
+.DS_Store
