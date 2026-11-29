@@ -1,6 +1,6 @@
 # Quatre Pistes
 
-A pocket four-track recorder for iPhone, served with GitHub Pages and added to the Home Screen.
+A pocket four-track recorder for iPhone, installed from Safari to the Home Screen.
 
 - Four tracks with pan, fader, meter, arm, mute and solo
 - Per-track HPF, low / mid (with frequency) / high EQ, compressor, drive and tape character; tracks can be renamed
@@ -15,7 +15,7 @@ Takes are stored on the device (IndexedDB), not in this repo.
 
 ## Hosting
 
-Cloudflare (Workers Builds) linked to this private repo. Deploy command `npx wrangler deploy`, settings in `wrangler.jsonc`, files left out in `.assetsignore`.
+Cloudflare (Workers Builds) deploys this repo. Deploy command `npx wrangler deploy`, settings in `wrangler.jsonc`, files left out in `.assetsignore`.
 `_headers` ships the security headers and allows the microphone for this site only.
 
-Install: open the pages.dev address in Safari → Share → Add to Home Screen.
+Install: open the site in Safari → Share → Add to Home Screen.
