@@ -1,0 +1,6 @@
+// Cloudflare deploys this repo as static files: the page, its script, icons and _headers.
+{
+  "name": "4-track",
+  "compatibility_date": "2025-11-01",
+  "assets": { "directory": "." }
+}
