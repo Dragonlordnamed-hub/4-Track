@@ -128,9 +128,8 @@ struct MeterView: View {
     @EnvironmentObject var store: Store
     let i: Int
     var body: some View {
-        TimelineView(.animation) { _ in
-            let pk = Double(store.level(i))
-            let db = pk > 0 ? 20 * log10(pk) : -60
+        TimelineView(.animation) { ctx in
+            let db = store.meterDb(i, at: ctx.date)
             let f = min(1, max(0, (db + 60) / 60))
             GeometryReader { g in
                 Rectangle().fill(db > -3 ? T.hot : T.meter)

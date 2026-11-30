@@ -157,11 +157,12 @@ final class Engine {
         chains = (0..<maxTracks).map { _ in TrackChain() }
         for c in chains {
             c.attach(to: engine, format: format, destination: engine.mainMixerNode)
-            c.out.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak c] buf, _ in c?.peak = Engine.peak(buf) }
+            c.out.installTap(onBus: 0, bufferSize: 512, format: nil) { [weak c] buf, _ in c?.peak = Engine.peak(buf) }
         }
         engine.attach(clickPlayer)
         engine.connect(clickPlayer, to: engine.mainMixerNode, format: format)
         hasInput = false
+        inputFormatText = useMic ? "no mic found" : "mic off"
         if useMic {
             let hw = engine.inputNode.inputFormat(forBus: 0)        // the mic's format right now
             if hw.sampleRate > 0 && hw.channelCount > 0 {
@@ -170,11 +171,12 @@ final class Engine {
                 engine.connect(engine.inputNode, to: monitorMix, format: hw)
                 engine.connect(monitorMix, to: engine.mainMixerNode, format: nil)
                 monitorMix.outputVolume = monitor ? 1 : 0
-                engine.inputNode.installTap(onBus: 0, bufferSize: 2048, format: hw) { [weak self] buf, when in
+                engine.inputNode.installTap(onBus: 0, bufferSize: 1024, format: hw) { [weak self] buf, when in
                     self?.input(buf, when)
                 }
                 inputTapped = true
                 hasInput = true
+                inputFormatText = "\(Int(hw.sampleRate)) Hz, \(hw.channelCount) ch"
             }
         }
         apply(clock)
@@ -387,9 +389,14 @@ final class Engine {
     private(set) var recTrack = 0
     private var recFrom = 0.0
     private(set) var recordUntil: Double? = nil
+    private(set) var recLoop: (a: Double, b: Double)? = nil      // set while loop-recording
+    /// Mic blocks received so far, for the mic test: 0 means iOS is sending the app nothing.
+    private(set) var inputBlocks = 0
+    var inputFormatText = "not open"
 
     private func input(_ b: AVAudioPCMBuffer, _ when: AVAudioTime) {
         inputPeak = Engine.peak(b)
+        inputBlocks &+= 1
         recLock.lock()
         defer { recLock.unlock() }
         guard recording, let d = b.floatChannelData else { return }
@@ -401,7 +408,13 @@ final class Engine {
         recBuf.append(contentsOf: UnsafeBufferPointer(start: d[0], count: Int(b.frameLength)))
     }
 
-    func beginRecording(track: Int, from: Double, until: Double?) {
+    /// Which pass of the loop is playing while loop-recording (1, 2, 3…).
+    var loopPass: Int {
+        guard let l = recLoop, playing, mach_absolute_time() >= startHost else { return 1 }
+        return Int(floor((songTime(ofHost: mach_absolute_time()) - startPos) / (l.b - l.a))) + 1
+    }
+
+    func beginRecording(track: Int, from: Double, until: Double?, loop: (a: Double, b: Double)? = nil) {
         recLock.lock()
         recBuf = []
         recBuf.reserveCapacity(Int(inputRate * 120))
@@ -411,6 +424,7 @@ final class Engine {
         recTrack = track
         recFrom = from
         recordUntil = until
+        recLoop = loop
         // The armed track goes quiet from the punch-in point, like tape being recorded over.
         let punch = from >= startPos ? startHost + Engine.host(from - startPos) : startHost
         let wait = Engine.secs(punch > mach_absolute_time() ? punch - mach_absolute_time() : 0)
@@ -421,21 +435,62 @@ final class Engine {
         }
     }
 
-    /// Stops recording and returns the take cut to the recorded section, or nil if nothing was heard.
-    func endRecording(latencyMs: Double) -> Take? {
+    struct Result {
+        var take: Take?
+        var why = ""                 // when there's no take: what went wrong, in plain words
+        var passes: [[Float]] = []   // loop recording: every full pass, oldest first
+        var passStart = 0
+    }
+
+    /// Stops recording and returns the take cut to the recorded section.
+    func endRecording(latencyMs: Double) -> Result {
         recLock.lock()
         recording = false
         let raw = recBuf
         let first = recFirstHost
         recBuf = []
         recLock.unlock()
+        let loop = recLoop
+        recLoop = nil
         if recTrack < chains.count { chains[recTrack].recMuted = false; chains[recTrack].updateLevel() }
-        guard let first, !raw.isEmpty else { return nil }
+        guard let first, !raw.isEmpty else { return Result(take: nil, why: "the mic sent no sound at all") }
+        var rawPeak: Float = 0
+        for v in raw where abs(v) > rawPeak { rawPeak = abs(v) }
+        if rawPeak < 1e-5 { return Result(take: nil, why: "the mic sent only silence (\(raw.count) samples of zero)") }
         let s = AVAudioSession.sharedInstance()
         let lat = s.inputLatency + s.outputLatency + latencyMs / 1000
         let place = songTime(ofHost: first) - lat
         let pcm = Engine.resample(raw, from: inputRate, to: sampleRate)
         let sr = sampleRate
+        let isLoud = { (x: ArraySlice<Float>) -> Bool in x.contains { abs($0) > 1e-5 } }
+
+        if let l = loop {
+            // Loop recording: cut the recording into passes of the loop and keep every full one.
+            let len = l.b - l.a
+            var passes: [[Float]] = []
+            var k = 0
+            while true {
+                let u0 = startPos + Double(k) * len               // unwrapped song time this pass starts
+                let i0 = Int(((u0 - place) * sr).rounded()), i1 = i0 + Int((len * sr).rounded())
+                if i1 > pcm.count { break }
+                let whole = startPos <= l.a + 0.01 || k > 0       // a pass that began mid-loop isn't whole
+                if i0 >= 0 && whole && isLoud(pcm[i0..<i1]) { passes.append(Array(pcm[i0..<i1])) }
+                k += 1
+            }
+            let start = Int((l.a * sr).rounded())
+            if let last = passes.last {
+                return Result(take: Take(track: recTrack, samples: last, start: start), passes: passes, passStart: start)
+            }
+            // Stopped before one full pass: keep what there is, from the start of the pass it was in.
+            let u0 = startPos + Double(max(0, k)) * len
+            let i0 = max(0, Int(((u0 - place) * sr).rounded()))
+            if i0 < pcm.count, pcm.count - i0 > Int(sr * 0.05), isLoud(pcm[i0...]) {
+                let at = Int(((startPos > l.a + 0.01 && k == 0 ? startPos : l.a) * sr).rounded())
+                return Result(take: Take(track: recTrack, samples: Array(pcm[i0...]), start: at))
+            }
+            return Result(take: nil, why: "stopped before the loop came round, so there was nothing to keep")
+        }
+
         var take = pcm[...]
         var start = Int((place * sr).rounded())
         let skip = Int(((recFrom - place) * sr).rounded())          // drop count-in and pre-roll
@@ -445,10 +500,9 @@ final class Engine {
             let maxN = Int((u * sr).rounded()) - start
             if maxN > 0 && take.count > maxN { take = take.prefix(maxN) }
         }
-        var peak: Float = 0
-        for v in take where abs(v) > peak { peak = abs(v) }
-        guard take.count > Int(sr * 0.05), peak > 1e-5 else { return nil }
-        return Take(track: recTrack, samples: Array(take), start: start)
+        if take.count <= Int(sr * 0.05) { return Result(take: nil, why: "it stopped during the count-in, before recording began") }
+        if !isLoud(take) { return Result(take: nil, why: "the sound came before the recording point (try Overdub timing)") }
+        return Result(take: Take(track: recTrack, samples: Array(take), start: start))
     }
 
     /// Writes a take into its track and returns what the track held before (for undo).

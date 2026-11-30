@@ -507,6 +507,15 @@ struct InputPanel: View {
                 Row(label: "Overdub timing \(Int(store.device.latencyMs)) ms") {
                     Slider(value: $store.device.latencyMs, in: -200...300, step: 5).tint(T.ink).frame(maxWidth: 150)
                 }
+                Row(label: "Is the mic working?") {
+                    Button("TEST MIC") { store.testMic() }.buttonStyle(BoxStyle()).frame(width: 140, height: 40)
+                        .accessibilityIdentifier("testMic")
+                }
+                if !store.micTestResult.isEmpty {
+                    Text(store.micTestResult).font(T.mono(12)).frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10).overlay(Rectangle().stroke(T.ink, lineWidth: 1.5)).padding(.vertical, 8)
+                        .accessibilityIdentifier("micResult")
+                }
                 Row(label: "No sound?") {
                     Button("RESET AUDIO") { store.resetAudio() }.buttonStyle(BoxStyle()).frame(width: 140, height: 40)
                 }
@@ -561,6 +570,19 @@ struct MenuPanel: View {
             Row(label: "Import into armed track") {
                 Button("IMPORT") { store.importing = true }.buttonStyle(BoxStyle()).frame(width: 110, height: 40)
             }
+            if store.loopTakes.count > 1 {
+                Row(label: "Loop takes") {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(store.loopTakes.indices, id: \.self) { k in
+                                Button("\(k + 1)") { store.chooseLoopTake(k) }
+                                    .buttonStyle(BoxStyle(on: store.loopTakeChosen == k)).frame(width: 40, height: 38)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: 200)
+                }
+            }
             Row(label: "Undo last take") {
                 Button("UNDO") { store.undo() }.buttonStyle(BoxStyle()).frame(width: 110, height: 40)
                     .disabled(store.undoTrack == nil).opacity(store.undoTrack == nil ? 0.35 : 1)
@@ -603,7 +625,7 @@ struct HelpPanel: View {
         ("1–4 5–8", "With 8 tracks: switch between the two banks (☰ › Tracks)"),
         ("CLICK", "Metronome on or off"),
         ("♩120", "Tempo, tap tempo, count-in, pre-roll"),
-        ("LOOP", "Loop on/off – drag its ends on the bar"),
+        ("LOOP", "Loop on/off – drag its ends on the bar. With it on, ■ records pass after pass until you stop; ☰ › Loop takes picks a pass"),
         ("IN", "iPhone mic or headset mic, hear yourself"),
         ("|<", "Jump to bookmark, or to 0:00"),
         ("<<  >>", "Back / forward 15 seconds"),

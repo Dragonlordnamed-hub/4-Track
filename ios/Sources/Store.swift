@@ -26,6 +26,13 @@ final class Store: ObservableObject {
     @Published var importing = false
 
     private var undoData: [Float] = []
+    // Loop takes: every full pass of the last loop recording, so an earlier one can be picked instead.
+    @Published var loopTakes: [[Float]] = []
+    @Published var loopTakeChosen = 0
+    private var loopTakeTrack = 0
+    private var loopTakeStart = 0
+    private var loopTakeBase: [Float] = []
+    @Published var micTestResult = ""
     private var saveWork: DispatchWorkItem?
     private var toastWork: DispatchWorkItem?
     private var timer: Timer?
@@ -121,6 +128,20 @@ final class Store: ObservableObject {
         if on { show("Monitoring on. Use headphones, or it will feed back.") }
     }
 
+    private var shownDb = [Double](repeating: -60, count: maxTracks)
+    private var shownAt = [Date](repeating: .distantPast, count: maxTracks)
+
+    /// Meter reading in dB for drawing: jumps up straight away and falls back at 30 dB a second, like a desk
+    /// meter, so it moves smoothly even though iOS hands over the audio in bursts.
+    func meterDb(_ i: Int, at now: Date) -> Double {
+        let pk = Double(level(i))
+        let target = pk > 0 ? max(-60, 20 * log10(pk)) : -60
+        let dt = min(0.1, max(0, now.timeIntervalSince(shownAt[i])))
+        shownAt[i] = now
+        shownDb[i] = target >= shownDb[i] ? target : max(target, shownDb[i] - 30 * dt)
+        return shownDb[i]
+    }
+
     /// Meter level: the mic on the armed track, otherwise what each track is playing.
     func level(_ i: Int) -> Float {
         if song.armed == i && engine.hasInput { return engine.inputPeak }
@@ -203,6 +224,21 @@ final class Store: ObservableObject {
         guard let a = song.armed else { show("Arm a track first: tap R on a strip."); return }
         var from: Double
         var until: Double? = nil
+        if song.loop.on && song.loop.isSet {
+            // Loop recording: keep going round, recording every pass, until ■ is tapped.
+            let l = (a: song.loop.a, b: song.loop.b)
+            if playing && engine.looping {
+                from = engine.position
+            } else {
+                engine.head = l.a
+                from = l.a
+                engine.play(from: l.a, allowLoop: true, countInBars: song.countIn)
+            }
+            engine.beginRecording(track: a, from: from, until: nil, loop: l)
+            recording = true
+            playing = engine.playing
+            return
+        }
         if playing {
             from = engine.position
             if engine.looping {
@@ -226,14 +262,65 @@ final class Store: ObservableObject {
     func finishRecording() {
         guard recording else { return }
         recording = false
-        if let take = engine.endRecording(latencyMs: device.latencyMs) {
-            undoData = engine.write(take)
-            undoTrack = take.track
-            hasAudio[take.track] = true
-            saveTrack(take.track)
-            show("Take saved on \(song.tracks[take.track].name).")
+        let r = engine.endRecording(latencyMs: device.latencyMs)
+        guard let take = r.take else {
+            show("Nothing saved: \(r.why). Tap IN › TEST MIC to check the mic.")
+            return
+        }
+        undoData = engine.write(take)
+        undoTrack = take.track
+        hasAudio[take.track] = true
+        saveTrack(take.track)
+        if r.passes.count > 1 {
+            loopTakes = Array(r.passes.suffix(12))                  // keep the last 12 passes
+            loopTakeChosen = loopTakes.count - 1
+            loopTakeTrack = take.track
+            loopTakeStart = r.passStart
+            loopTakeBase = undoData
+            show("Kept pass \(r.passes.count) of \(r.passes.count). ☰ › Loop takes to pick another.")
         } else {
-            show("That take was silent. Check IN shows the right mic, then try again.")
+            loopTakes = []
+            show("Take saved on \(song.tracks[take.track].name).")
+        }
+    }
+
+    /// Swap the last loop recording for another of its passes.
+    func chooseLoopTake(_ k: Int) {
+        guard loopTakes.indices.contains(k) else { return }
+        stop()
+        engine.tracks[loopTakeTrack] = loopTakeBase
+        engine.write(Engine.Take(track: loopTakeTrack, samples: loopTakes[k], start: loopTakeStart))
+        hasAudio[loopTakeTrack] = true
+        saveTrack(loopTakeTrack)
+        loopTakeChosen = k
+        show("Using pass \(k + 1).")
+    }
+
+    /// Listens to the mic for 3 seconds and reports what iOS is sending.
+    func testMic() {
+        guard engine.hasInput else {
+            micTestResult = "No mic is open (\(engine.inputFormatText)). Tap RESET AUDIO, then test again."
+            return
+        }
+        micTestResult = "Listening for 3 seconds: say something…"
+        let blocks0 = engine.inputBlocks
+        var loudest: Float = 0
+        let t = Timer.scheduledTimer(withTimeInterval: 0.02, repeats: true) { [weak self] _ in
+            if let p = self?.engine.inputPeak, p > loudest { loudest = p }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            t.invalidate()
+            guard let self else { return }
+            let blocks = self.engine.inputBlocks &- blocks0
+            let db = loudest > 0 ? Int((20 * log10(Double(loudest))).rounded()) : -999
+            let verdict = blocks == 0 ? "iOS sent no audio at all."
+                : loudest < 1e-5 ? "iOS sent audio, but it was pure silence."
+                : db < -50 ? "Very quiet: is the right mic chosen?"
+                : "The mic works."
+            self.micTestResult = "Mic: \(self.routeInput) · \(self.engine.inputFormatText)\n"
+                + "Playing to: \(self.routeOutput)\n"
+                + "\(blocks) blocks in 3 s · loudest \(db == -999 ? "silent" : "\(db) dB")\n"
+                + verdict
         }
     }
 
@@ -350,6 +437,7 @@ final class Store: ObservableObject {
         engine.head = 0
         undoTrack = nil
         undoData = []
+        loopTakes = []
         engine.apply(song)
     }
 
@@ -452,6 +540,9 @@ final class Store: ObservableObject {
 
     var statusText: String {
         if recording && engine.countingIn { return "Count-in…" }
+        if recording && engine.recLoop != nil {
+            return "Loop recording \(song.tracks[engine.recTrack].name) · pass \(engine.loopPass) · ■ keeps the last full pass"
+        }
         if recording {
             return "Recording \(song.tracks[engine.recTrack].name)" + (engine.recordUntil != nil ? " · stops at the loop end" : " · tap ■ to punch out")
         }

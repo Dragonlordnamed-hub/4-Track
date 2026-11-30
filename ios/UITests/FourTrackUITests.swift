@@ -145,6 +145,10 @@ final class FourTrackUITests: XCTestCase {
         XCTAssertTrue(el("play").waitForExistence(timeout: 10), "the app didn't reopen after switching mics")
         el("input").tap()
         XCTAssertTrue(el("done").waitForExistence(timeout: 3), "input panel didn't open after reopening")
+        el("testMic").tap()
+        XCTAssertTrue(el("micResult").waitForExistence(timeout: 2), "mic test showed nothing")
+        sleep(4)
+        XCTAssertFalse(el("micResult").label.contains("Listening"), "mic test never finished")
         shot("12-input-after-reopen")
     }
 }
