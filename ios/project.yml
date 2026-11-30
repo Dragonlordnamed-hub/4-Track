@@ -36,3 +36,25 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ENABLE_PREVIEWS: NO
         CODE_SIGNING_ALLOWED: NO
+  FourTrackUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: FourTrack
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.quatrepistes.fourtrack.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: FourTrack
+        SWIFT_VERSION: "5.0"
+        CODE_SIGNING_ALLOWED: NO
+schemes:
+  FourTrack:
+    build:
+      targets:
+        FourTrack: all
+        FourTrackUITests: [test]
+    test:
+      targets: [FourTrackUITests]

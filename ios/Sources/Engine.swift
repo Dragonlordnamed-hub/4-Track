@@ -92,9 +92,10 @@ final class Engine {
     var inputPeak: Float = 0
 
     /// Audio of each track: mono samples at `sampleRate`.
-    var tracks: [[Float]] = Array(repeating: [], count: 4)
+    var tracks: [[Float]] = Array(repeating: [], count: maxTracks)
     func duration(_ i: Int) -> Double { Double(tracks[i].count) / sampleRate }
-    var songDuration: Double { (0..<4).map(duration).max() ?? 0 }
+    /// Length of the song: the longest of the tracks the song shows (4 or 8).
+    var songDuration: Double { (0..<clock.trackCount).map(duration).max() ?? 0 }
 
     /// Tempo, click and loop settings the transport reads.
     private(set) var clock = SongSettings()
@@ -145,7 +146,7 @@ final class Engine {
             sampleRate = newRate
         }
         format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1)!
-        chains = (0..<4).map { _ in TrackChain() }
+        chains = (0..<maxTracks).map { _ in TrackChain() }
         for c in chains {
             c.attach(to: engine, format: format, destination: engine.mainMixerNode)
             c.out.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak c] buf, _ in c?.peak = Engine.peak(buf) }
@@ -182,10 +183,10 @@ final class Engine {
 
     func apply(_ song: SongSettings) {
         clock = song
-        let solo = song.tracks.contains { $0.solo }
+        let solo = song.tracks.prefix(song.trackCount).contains { $0.solo }
         for (i, c) in chains.enumerated() {
             let t = song.tracks[i]
-            c.apply(t, audible: !(t.mute || (solo && !t.solo)))
+            c.apply(t, audible: i < song.trackCount && !(t.mute || (solo && !t.solo)))   // hidden tracks stay silent
         }
         if !countingIn { clickPlayer.volume = song.click ? Float(song.clickVol) : 0 }
     }
@@ -235,7 +236,7 @@ final class Engine {
         startHost = clickStart + Engine.host(countDur)
         let at = AVAudioTime(hostTime: startHost)
 
-        for i in 0..<4 {
+        for i in 0..<c.trackCount {
             let pl = chains[i].player
             if looping {
                 if let first = segment(i, p0, loopB) { pl.scheduleBuffer(first, at: nil, options: [], completionHandler: nil) }
@@ -512,9 +513,9 @@ final class Engine {
         let e = AVAudioEngine()
         let stereo = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 2)!
         try e.enableManualRenderingMode(.offline, format: stereo, maximumFrameCount: 4096)
-        let solo = song.tracks.contains { $0.solo }
+        let solo = song.tracks.prefix(song.trackCount).contains { $0.solo }
         var keep: [TrackChain] = []
-        for i in 0..<4 {
+        for i in 0..<song.trackCount {
             guard let seg = segment(i, 0, duration(i)) else { continue }
             let c = TrackChain()
             c.attach(to: e, format: format, destination: e.mainMixerNode)

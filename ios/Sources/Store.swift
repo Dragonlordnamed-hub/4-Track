@@ -17,7 +17,8 @@ final class Store: ObservableObject {
     @Published var sheet: Sheet? = nil
     @Published var playing = false
     @Published var recording = false
-    @Published var hasAudio = [false, false, false, false]
+    @Published var hasAudio = Array(repeating: false, count: maxTracks)
+    @Published var bank = 0                 // with 8 tracks: 0 shows 1–4, 1 shows 5–8
     @Published var toast: String? = nil
     @Published var micAllowed = true
     @Published var undoTrack: Int? = nil
@@ -157,6 +158,17 @@ final class Store: ObservableObject {
     func restartIfPlaying() { if playing && !recording { engine.play(from: engine.position) } }
 
     // MARK: recording
+
+    func setTrackCount(_ n: Int) {
+        guard n != song.trackCount else { return }
+        stop()
+        song.trackCount = n
+        if let a = song.armed, a >= n { song.armed = nil }
+        bank = 0
+        if n == 4 && (4..<maxTracks).contains(where: { hasAudio[$0] }) {
+            show("Tracks 5–8 are hidden and silent. Switch back to 8 to hear them.")
+        }
+    }
 
     func arm(_ i: Int) {
         if recording { show("Punch out before changing the armed track."); return }
@@ -313,7 +325,8 @@ final class Store: ObservableObject {
         let dir = songDir(id)
         if let d = try? Data(contentsOf: dir.appendingPathComponent("song.json")),
            let s = try? JSONDecoder().decode(SongSettings.self, from: d) { song = s } else { song = SongSettings() }
-        for i in 0..<4 {
+        bank = 0
+        for i in 0..<maxTracks {
             engine.tracks[i] = Engine.readFile(trackURL(id, i), rate: engine.sampleRate) ?? []
             hasAudio[i] = !engine.tracks[i].isEmpty
         }
@@ -365,8 +378,8 @@ final class Store: ObservableObject {
         try? FileManager.default.removeItem(at: songDir(id))
         index.list.removeAll { $0.id == id }
         if id == index.current {
-            index.current = index.list[0].id
-            loadSong(index.current)
+            loaded = false                      // the deleted song must not be saved over the next one
+            loadSong(index.list[0].id)
         }
         saveIndex()
     }
@@ -396,7 +409,7 @@ final class Store: ObservableObject {
             let mix = dir.appendingPathComponent("\(name) - mix.wav")
             try engine.bounce(song: song, to: mix)
             var urls = [mix]
-            for i in 0..<4 where !engine.tracks[i].isEmpty {
+            for i in 0..<song.trackCount where !engine.tracks[i].isEmpty {
                 let u = dir.appendingPathComponent("\(name) - \(i + 1) dry.wav")
                 try Engine.writeFile(engine.tracks[i], rate: engine.sampleRate, to: u, wav: true)
                 urls.append(u)

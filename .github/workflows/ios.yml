@@ -38,3 +38,57 @@ jobs:
           name: FourTrack-ipa
           path: ios/FourTrack.ipa
           retention-days: 30
+
+  test:
+    # Runs the app on an iPhone simulator with an iPhone 13-sized screen and taps every control.
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Make the Xcode project
+        run: brew install xcodegen && cd ios && xcodegen generate
+      - name: Pick a simulator (iPhone 13 size, 390x844)
+        id: sim
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import json,sys
+          d=json.load(sys.stdin)['devices']
+          phones=[x for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone')]
+          for want in ['iPhone 13','iPhone 14','iPhone 16e','iPhone 15','iPhone 16']:
+              m=[x for x in phones if x['name']==want]
+              if m: print(m[-1]['udid']); break
+          else: print(phones[-1]['udid'])
+          ")
+          xcrun simctl list devices | grep "$UDID"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl privacy "$UDID" grant microphone app.quatrepistes.fourtrack || true
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+      - name: Run the tests
+        run: |
+          set -o pipefail
+          cd ios
+          TEST_RUNNER_SHOTS_DIR="$PWD/shots" xcodebuild test -project FourTrack.xcodeproj -scheme FourTrack \
+            -destination "id=${{ steps.sim.outputs.udid }}" -resultBundlePath TestResults \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | grep -E "Test Case|error:|failed|passed|XCTAssert|TEST (SUCCEEDED|FAILED)|\*\*" || true
+          test -f TestResults.xcresult/Info.plist || test -d TestResults.xcresult
+      - name: Summary
+        if: always()
+        run: |
+          cd ios
+          xcrun xcresulttool get test-results summary --path TestResults.xcresult --compact > summary.json || true
+          cat summary.json
+          xcrun xcresulttool get test-results tests --path TestResults.xcresult --compact 2>/dev/null | python3 -c "
+          import json,sys
+          def walk(n,d=0):
+              r=n.get('result',''); name=n.get('name','')
+              if n.get('nodeType') in ('Test Case','Failure Message'): print('  '*d+('PASS ' if r=='Passed' else 'FAIL ' if r=='Failed' else '')+name)
+              for c in n.get('children',[]): walk(c,d+1)
+          for t in json.load(sys.stdin).get('testNodes',[]): walk(t)
+          " || true
+          grep -q '"result":"Passed"' summary.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: simulator-screenshots
+          path: ios/shots
+          retention-days: 7

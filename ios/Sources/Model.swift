@@ -17,6 +17,24 @@ struct TrackSettings: Codable, Equatable {
     var char: Double = 0
 
     init(index: Int) { name = "Track \(index + 1)" }
+
+    // Read older saves too: any setting missing from the file keeps its default.
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? "Track"
+        vol = try c.decodeIfPresent(Double.self, forKey: .vol) ?? Fx.zeroDb
+        pan = try c.decodeIfPresent(Double.self, forKey: .pan) ?? 0
+        mute = try c.decodeIfPresent(Bool.self, forKey: .mute) ?? false
+        solo = try c.decodeIfPresent(Bool.self, forKey: .solo) ?? false
+        hpf = try c.decodeIfPresent(Double.self, forKey: .hpf) ?? 0
+        low = try c.decodeIfPresent(Double.self, forKey: .low) ?? 0
+        mid = try c.decodeIfPresent(Double.self, forKey: .mid) ?? 0
+        freq = try c.decodeIfPresent(Double.self, forKey: .freq) ?? 0.5
+        high = try c.decodeIfPresent(Double.self, forKey: .high) ?? 0
+        drive = try c.decodeIfPresent(Double.self, forKey: .drive) ?? 0
+        comp = try c.decodeIfPresent(Double.self, forKey: .comp) ?? 0
+        char = try c.decodeIfPresent(Double.self, forKey: .char) ?? 0
+    }
 }
 
 struct LoopSettings: Codable, Equatable {
@@ -27,9 +45,13 @@ struct LoopSettings: Codable, Equatable {
     var isSet: Bool { b - a > 0.05 }
 }
 
+/// The most tracks a song can have. A song shows 4 or 8 of them (`trackCount`).
+let maxTracks = 8
+
 /// Everything about one song except the audio itself (that lives in track-N.caf files next to song.json).
 struct SongSettings: Codable, Equatable {
-    var tracks: [TrackSettings] = (0..<4).map { TrackSettings(index: $0) }
+    var tracks: [TrackSettings] = (0..<maxTracks).map { TrackSettings(index: $0) }
+    var trackCount = 4
     var armed: Int? = 0
     var bookmark: Double? = nil
     var bpm: Double = 120
@@ -42,6 +64,27 @@ struct SongSettings: Codable, Equatable {
 
     var beatDur: Double { 60 / bpm }
     var barDur: Double { beatDur * Double(beats) }
+
+    init() {}
+
+    // Read older saves too (4-track songs, settings added later): missing values keep their defaults.
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        var t = try c.decodeIfPresent([TrackSettings].self, forKey: .tracks) ?? []
+        while t.count < maxTracks { t.append(TrackSettings(index: t.count)) }
+        tracks = Array(t.prefix(maxTracks))
+        trackCount = (try c.decodeIfPresent(Int.self, forKey: .trackCount)) == 8 ? 8 : 4
+        armed = try c.decodeIfPresent(Int.self, forKey: .armed)
+        bookmark = try c.decodeIfPresent(Double.self, forKey: .bookmark)
+        bpm = try c.decodeIfPresent(Double.self, forKey: .bpm) ?? 120
+        beats = try c.decodeIfPresent(Int.self, forKey: .beats) ?? 4
+        click = try c.decodeIfPresent(Bool.self, forKey: .click) ?? false
+        clickVol = try c.decodeIfPresent(Double.self, forKey: .clickVol) ?? 0.7
+        countIn = try c.decodeIfPresent(Int.self, forKey: .countIn) ?? 1
+        preroll = try c.decodeIfPresent(Double.self, forKey: .preroll) ?? 2
+        loop = try c.decodeIfPresent(LoopSettings.self, forKey: .loop) ?? LoopSettings()
+        if let a = armed, a >= trackCount { armed = nil }
+    }
 }
 
 struct SongRef: Codable, Identifiable, Equatable {

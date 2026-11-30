@@ -37,6 +37,7 @@ struct ContentView: View {
                     .background(T.ink)
                     .padding(.horizontal, 16).padding(.top, 4)
                     .allowsHitTesting(false)
+                    .accessibilityIdentifier("toast")
             }
         }
         .sheet(isPresented: Binding(get: { store.shareURLs != nil }, set: { if !$0 { store.shareURLs = nil } })) {
@@ -53,12 +54,15 @@ struct Header: View {
     var body: some View {
         HStack {
             Button { store.toggleSheet(.help) } label: { Text("?").font(T.mono(19)).frame(width: 44, height: 44) }
+                .accessibilityIdentifier("help")
             Spacer()
             Button { store.toggleSheet(.songs) } label: { Text(store.songName).font(T.mono(17)).lineLimit(1) }
+                .accessibilityIdentifier("songs")
             Spacer()
             Button { store.toggleSheet(.menu) } label: {
                 Image(systemName: "line.3.horizontal").font(.system(size: 19, weight: .medium)).frame(width: 44, height: 44)
             }
+            .accessibilityIdentifier("menu")
         }
         .foregroundColor(T.ink)
         .padding(.horizontal, 4)
@@ -70,10 +74,31 @@ struct Header: View {
 // MARK: mixer
 
 struct MixerView: View {
+    @EnvironmentObject var store: Store
     var body: some View {
-        HStack(spacing: 0) {
-            ForEach(0..<4, id: \.self) { i in StripView(i: i) }
+        let first = store.song.trackCount == 8 ? store.bank * 4 : 0
+        VStack(spacing: 8) {
+            if store.song.trackCount == 8 {
+                HStack(spacing: 6) {
+                    ForEach(0..<2, id: \.self) { b in
+                        Button(bankLabel(b)) { store.bank = b }
+                            .buttonStyle(BoxStyle(on: store.bank == b))
+                            .accessibilityIdentifier("bank\(b)")
+                    }
+                }
+                .frame(height: 30)
+            }
+            HStack(spacing: 0) {
+                ForEach(first..<(first + 4), id: \.self) { i in StripView(i: i) }
+            }
         }
+    }
+
+    /// "TRACKS 5–8 ●" when the other bank holds the armed track, so it's never out of sight.
+    func bankLabel(_ b: Int) -> String {
+        let r = (b * 4)..<(b * 4 + 4)
+        let armedHere = store.song.armed.map { r.contains($0) } ?? false
+        return "TRACKS \(b * 4 + 1)–\(b * 4 + 4)" + (armedHere ? " ●" : "")
     }
 }
 
@@ -103,13 +128,14 @@ struct StripView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("track\(i)")
             .padding(.horizontal, -5)
 
-            Knob(value: t.pan, range: -1...1, def: 0, size: 46)
+            Knob(value: t.pan, range: -1...1, def: 0, size: 46).accessibilityIdentifier("pan\(i)")
 
             HStack(spacing: 6) {
-                Fader(value: t.vol)
-                MeterView(i: i).frame(width: 14)
+                Fader(value: t.vol).accessibilityIdentifier("fader\(i)")
+                MeterView(i: i).frame(width: 14).accessibilityIdentifier("meter\(i)")
             }
             .frame(maxHeight: .infinity)
 
@@ -118,9 +144,12 @@ struct StripView: View {
             Button("R") { store.arm(i) }
                 .buttonStyle(BoxStyle(on: store.song.armed == i, fill: T.rec, onText: .white))
                 .frame(height: 36)
+                .accessibilityIdentifier("arm\(i)")
             HStack(spacing: 6) {
                 Button("M") { t.wrappedValue.mute.toggle() }.buttonStyle(BoxStyle(on: t.wrappedValue.mute))
+                    .accessibilityIdentifier("mute\(i)")
                 Button("S") { t.wrappedValue.solo.toggle() }.buttonStyle(BoxStyle(on: t.wrappedValue.solo, fill: T.solo, onText: .white))
+                    .accessibilityIdentifier("solo\(i)")
             }
             .frame(height: 40)
         }
@@ -138,26 +167,31 @@ struct BottomBar: View {
             HStack(spacing: 6) {   // four equal buttons
                 Button { store.song.click.toggle() } label: { HStack(spacing: 6) { BeatDot(); Text("CLICK") } }
                     .buttonStyle(BoxStyle(on: store.song.click))
+                    .accessibilityIdentifier("click")
                 Button { store.toggleSheet(.tempo) } label: { Text("♩\(Int(store.song.bpm)) · \(store.song.beats)/4") }
                     .buttonStyle(BoxStyle())
+                    .accessibilityIdentifier("tempo")
                 Button("LOOP") { store.toggleLoop() }.buttonStyle(BoxStyle(on: store.song.loop.on))
+                    .accessibilityIdentifier("loop")
                 Button { store.toggleSheet(.input) } label: { Text(store.inputLabel) }
                     .buttonStyle(BoxStyle())
+                    .accessibilityIdentifier("input")
             }
             .frame(height: 36)
 
             TimelineView(.periodic(from: .now, by: 0.2)) { _ in
                 Text(store.statusText).font(T.mono(11)).foregroundColor(T.dim).lineLimit(1).frame(maxWidth: .infinity)
+                    .accessibilityIdentifier("status")
             }
 
             ScrubRow()
 
             HStack(spacing: 8) {
-                Button("|<") { store.jumpStart() }.buttonStyle(BoxStyle()).frame(width: 52)
-                Button("<<") { store.seek(store.engine.position - 15) }.buttonStyle(BoxStyle())
-                PlayButton()
-                Button(">>") { store.seek(store.engine.position + 15) }.buttonStyle(BoxStyle())
-                RecButton().frame(width: 80)
+                Button("|<") { store.jumpStart() }.buttonStyle(BoxStyle()).frame(width: 52).accessibilityIdentifier("start")
+                Button("<<") { store.seek(store.engine.position - 15) }.buttonStyle(BoxStyle()).accessibilityIdentifier("back15")
+                PlayButton().accessibilityIdentifier("play")
+                Button(">>") { store.seek(store.engine.position + 15) }.buttonStyle(BoxStyle()).accessibilityIdentifier("fwd15")
+                RecButton().frame(width: 80).accessibilityIdentifier("record")
             }
             .frame(height: 58)
         }
@@ -243,6 +277,7 @@ struct ScrubRow: View {
                     }
                     .frame(width: w, height: g.size.height)
                     .contentShape(Rectangle())
+                    .accessibilityIdentifier("scrub")
                     .gesture(DragGesture(minimumDistance: 0)
                         .onChanged { v in
                             let t = min(span, max(0, Double(v.location.x / max(w, 1)) * span))
@@ -285,6 +320,7 @@ struct Panel: View {
         VStack(spacing: 0) {
             HStack {
                 Button("Done") { store.sheet = nil }.buttonStyle(BoxStyle()).frame(width: 90, height: 38)
+                    .accessibilityIdentifier("done")
                 Spacer()
                 Text(title).font(T.mono(15)).lineLimit(1)
                 Spacer()
@@ -531,6 +567,9 @@ struct MenuPanel: View {
                 }
                 .buttonStyle(BoxStyle(on: confirmErase, fill: T.rec, onText: .white)).frame(width: 110, height: 40)
             }
+            Row(label: "Tracks in this song") {
+                Seg(values: [4, 8], label: { "\($0)" }, selection: Binding(get: { store.song.trackCount }, set: { store.setTrackCount($0) }))
+            }
             Row(label: "Microphone and input") {
                 Button("INPUT") { store.sheet = .input }.buttonStyle(BoxStyle()).frame(width: 110, height: 40)
             }
@@ -550,6 +589,7 @@ struct HelpPanel: View {
         ("▭", "Fader – double-tap for 0 dB"),
         ("R", "Arm for recording (meter shows the mic)"),
         ("M  S", "Mute / Solo"),
+        ("1–4 5–8", "With 8 tracks: switch between the two banks (☰ › Tracks)"),
         ("CLICK", "Metronome on or off"),
         ("♩120", "Tempo, tap tempo, count-in, pre-roll"),
         ("LOOP", "Loop on/off – drag its ends on the bar"),
