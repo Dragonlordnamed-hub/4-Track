@@ -165,7 +165,10 @@ final class Store: ObservableObject {
 
     var routeInput: String { AVAudioSession.sharedInstance().currentRoute.inputs.first?.portName ?? "no mic" }
     var routeOutput: String { AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portName).joined(separator: ", ") }
-    var inputLabel: String { (device.input == .iphone ? "IN: iPhone" : "IN: Headset") + (device.monitor ? " ◉" : "") }
+    var inputLabel: String {
+        let name = [InputChoice.iphone: "IN: iPhone", .headset: "IN: Headset", .airpods: "IN: AirPods HQ"][device.input] ?? "IN"
+        return name + (device.monitor ? " ◉" : "")
+    }
 
     func setInput(_ c: InputChoice) {
         device.input = c

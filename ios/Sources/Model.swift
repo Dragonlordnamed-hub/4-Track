@@ -100,8 +100,9 @@ struct SongIndex: Codable {
 /// Which microphone records.
 /// - iphone: the iPhone's own mic; playback stays in AirPods / Bluetooth / wired headphones at full quality.
 /// - headset: the headset's mic (AirPods switch to call mode: lower quality both ways).
+/// - airpods: the AirPods mic at studio quality (iOS 26, AirPods with the H2 chip); playback stays good too.
 enum InputChoice: String, Codable, CaseIterable {
-    case iphone, headset
+    case iphone, headset, airpods
 }
 
 struct DeviceSettings: Codable, Equatable {

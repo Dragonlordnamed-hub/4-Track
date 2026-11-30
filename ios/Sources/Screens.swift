@@ -499,6 +499,14 @@ struct InputPanel: View {
                 }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
             }
             .buttonStyle(BoxStyle(on: store.device.input == .headset)).frame(height: 70)
+            Button { store.setInput(.airpods) } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("AirPods mic, studio quality").font(T.mono(14, .semibold))
+                    Text("iOS 26 with AirPods Pro 2 or newer. Good sound both ways").font(T.mono(11))
+                }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(BoxStyle(on: store.device.input == .airpods)).frame(height: 70)
+            .accessibilityIdentifier("inputAirpodsHQ")
             VStack(spacing: 0) {
                 Row(label: "Hear yourself") {
                     Button(store.device.monitor ? "ON" : "OFF") { store.setMonitor(!store.device.monitor) }

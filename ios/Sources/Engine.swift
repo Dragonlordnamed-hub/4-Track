@@ -121,9 +121,14 @@ final class Engine {
         let s = AVAudioSession.sharedInstance()
         var opts: AVAudioSession.CategoryOptions = [.defaultToSpeaker, .allowBluetoothA2DP]
         if input == .headset { opts.insert(.allowBluetooth) }
+        if input == .airpods {
+            if #available(iOS 26.0, *) { opts.insert(.bluetoothHighQualityRecording) } else { opts.insert(.allowBluetooth) }
+        }
         do {
             try s.setCategory(.playAndRecord, mode: .default, options: opts)
-            try s.setPreferredIOBufferDuration(0.005)
+            // Very short buffers suit the speaker and wired headphones; Bluetooth needs iOS to choose its own.
+            let bluetoothOut = s.currentRoute.outputs.contains { [.bluetoothA2DP, .bluetoothLE, .bluetoothHFP].contains($0.portType) }
+            if !bluetoothOut { try? s.setPreferredIOBufferDuration(0.005) }
             try s.setActive(true)
         } catch {
             print("Audio session:", error)
@@ -131,7 +136,7 @@ final class Engine {
         let inputs = s.availableInputs ?? []
         if input == .iphone, let mic = inputs.first(where: { $0.portType == .builtInMic }) {
             try? s.setPreferredInput(mic)
-        } else if input == .headset, let hs = inputs.first(where: { $0.portType != .builtInMic }) {
+        } else if input != .iphone, let hs = inputs.first(where: { $0.portType != .builtInMic }) {
             try? s.setPreferredInput(hs)
         }
     }
