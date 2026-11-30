@@ -331,6 +331,7 @@ struct Panel: View {
             ScrollView {
                 content.padding(14)
             }
+            .scrollOnlyIfNeeded()
         }
         .background(T.bg)
         .overlay(Rectangle().stroke(T.ink, lineWidth: 1.5))
@@ -611,5 +612,12 @@ struct HelpPanel: View {
                 }
             }
         }
+    }
+}
+
+extension View {
+    /// Don't scroll a panel that already fits, so dragging a knob turns it instead of moving the page.
+    @ViewBuilder func scrollOnlyIfNeeded() -> some View {
+        if #available(iOS 16.4, *) { self.scrollBounceBehavior(.basedOnSize) } else { self }
     }
 }
