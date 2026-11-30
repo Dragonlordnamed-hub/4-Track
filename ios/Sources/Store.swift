@@ -88,6 +88,12 @@ final class Store: ObservableObject {
     /// waiting longer each time) if it doesn't.
     private var startGen = 0
 
+    /// Remembered per phone: the iPhone mic only reaches the app through the capture route.
+    private var preferCapture: Bool {
+        get { UserDefaults.standard.bool(forKey: "preferCapture") }
+        set { UserDefaults.standard.set(newValue, forKey: "preferCapture") }
+    }
+
     func startAudio(useMic: Bool = true, attempt: Int = 1, done: (() -> Void)? = nil) {
         startGen += 1
         let gen = startGen                                  // a newer start makes this one stand down
@@ -98,7 +104,10 @@ final class Store: ObservableObject {
         Engine.configureSession(device.input)
         waitForRoute(until: Date().addingTimeInterval(1.5), settle: 0.3 * Double(attempt)) { [weak self] in
             guard let self, self.startGen == gen else { return }
-            self.engine.start(input: self.device.input, monitor: self.device.monitor, useMic: useMic, configure: false)
+            // The capture route is tried when the engine's own input stayed silent (or did last time).
+            let viaCapture = useMic && self.device.input == .iphone && (attempt >= 3 || (attempt == 1 && self.preferCapture))
+            self.engine.start(input: self.device.input, monitor: self.device.monitor, useMic: useMic && !viaCapture, configure: false)
+            if viaCapture && !self.engine.startCapture() { self.preferCapture = false }
             self.engine.apply(self.song)
             self.playing = false
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { try? FileManager.default.removeItem(at: flag) }
@@ -107,11 +116,13 @@ final class Store: ObservableObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
                 guard let self, self.startGen == gen else { return }
                 if self.engine.inputBlocks == blocks0 && !self.recording {
-                    if attempt < 3 { self.startAudio(useMic: true, attempt: attempt + 1, done: done); return }
+                    if self.engine.usingCapture && attempt == 1 { self.preferCapture = false }   // remembered route failed: start over
+                    if attempt < 4 { self.startAudio(useMic: true, attempt: attempt + 1, done: done); return }
                     self.micStuck = true
                     self.show("iOS isn't sending the \(self.routeInput) to the app. Tap IN › Headset mic, or plug in wired earphones.")
                 } else {
                     self.micStuck = false
+                    if self.device.input == .iphone { self.preferCapture = self.engine.usingCapture }
                 }
                 done?()
             }
@@ -358,6 +369,7 @@ final class Store: ObservableObject {
             guard let self else { return }
             let blocks = self.engine.inputBlocks &- blocks0
             let db = loudest > 0 ? Int((20 * log10(Double(loudest))).rounded()) : -999
+            let route = self.engine.usingCapture ? " (via the capture route; Hear yourself is off on this route)" : ""
             let verdict = blocks == 0 ? "iOS sent no audio at all."
                 : loudest < 1e-5 ? "iOS sent audio, but it was pure silence."
                 : db < -50 ? "Very quiet: is the right mic chosen?"
@@ -366,7 +378,7 @@ final class Store: ObservableObject {
             self.micTestResult = "Mic: \(self.routeInput) · \(self.engine.inputFormatText) (iOS \(Int(s.sampleRate)) Hz)\n"
                 + "Playing to: \(self.routeOutput)\n"
                 + "\(blocks) blocks in 3 s · loudest \(db == -999 ? "silent" : "\(db) dB")\n"
-                + verdict
+                + verdict + route
         }
     }
 

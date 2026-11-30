@@ -185,6 +185,7 @@ final class Engine {
     }
 
     private func teardown() {
+        stopCapture()
         engine.stop()
         if inputTapped { engine.inputNode.removeTap(onBus: 0); inputTapped = false }
         for c in chains { c.detach(from: engine) }
@@ -395,17 +396,52 @@ final class Engine {
     var inputFormatText = "not open"
 
     private func input(_ b: AVAudioPCMBuffer, _ when: AVAudioTime) {
-        inputPeak = Engine.peak(b)
+        guard let d = b.floatChannelData else { return }
+        let n = Int(b.frameLength)
+        let host = when.isHostTimeValid ? when.hostTime : mach_absolute_time() - Engine.host(Double(n) / inputRate)
+        ingest(d[0], n, host)
+    }
+
+    /// Mic audio from either route (the engine's input or the capture route) ends up here.
+    private func ingest(_ p: UnsafePointer<Float>, _ n: Int, _ host: UInt64) {
+        var pk: Float = 0
+        var i = 0
+        while i < n { let v = abs(p[i]); if v > pk { pk = v }; i += 2 }
+        inputPeak = pk
         inputBlocks &+= 1
         recLock.lock()
         defer { recLock.unlock() }
-        guard recording, let d = b.floatChannelData else { return }
-        if recFirstHost == nil {
-            recFirstHost = when.isHostTimeValid
-                ? when.hostTime
-                : mach_absolute_time() - Engine.host(Double(b.frameLength) / inputRate)
+        guard recording else { return }
+        if recFirstHost == nil { recFirstHost = host }
+        recBuf.append(contentsOf: UnsafeBufferPointer(start: p, count: n))
+    }
+
+    // MARK: capture route
+
+    private var capture: CaptureMic?
+    private(set) var usingCapture = false
+
+    /// Hear the mic through AVCaptureSession instead of the engine's input. Call after start(useMic: false).
+    func startCapture() -> Bool {
+        capture?.stop()
+        let c = CaptureMic()
+        c.onAudio = { [weak self] p, n, rate, host in
+            guard let self else { return }
+            if rate > 0 && rate != self.inputRate { self.recLock.lock(); self.inputRate = rate; self.recLock.unlock() }
+            self.ingest(p, n, host)
         }
-        recBuf.append(contentsOf: UnsafeBufferPointer(start: d[0], count: Int(b.frameLength)))
+        guard c.start() else { return false }
+        capture = c
+        usingCapture = true
+        hasInput = true
+        inputFormatText = "capture route"
+        return true
+    }
+
+    private func stopCapture() {
+        capture?.stop()
+        capture = nil
+        usingCapture = false
     }
 
     /// Which pass of the loop is playing while loop-recording (1, 2, 3…).
