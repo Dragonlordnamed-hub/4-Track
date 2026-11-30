@@ -135,12 +135,11 @@ struct BottomBar: View {
     @EnvironmentObject var store: Store
     var body: some View {
         VStack(spacing: 8) {
-            HStack(spacing: 6) {
+            HStack(spacing: 6) {   // four equal buttons
                 Button { store.song.click.toggle() } label: { HStack(spacing: 6) { BeatDot(); Text("CLICK") } }
                     .buttonStyle(BoxStyle(on: store.song.click))
                 Button { store.toggleSheet(.tempo) } label: { Text("♩\(Int(store.song.bpm)) · \(store.song.beats)/4") }
                     .buttonStyle(BoxStyle())
-                    .layoutPriority(1)
                 Button("LOOP") { store.toggleLoop() }.buttonStyle(BoxStyle(on: store.song.loop.on))
                 Button { store.toggleSheet(.input) } label: { Text(store.inputLabel) }
                     .buttonStyle(BoxStyle())
@@ -531,6 +530,9 @@ struct MenuPanel: View {
                     if confirmErase { store.eraseArmed(); confirmErase = false } else { confirmErase = true }
                 }
                 .buttonStyle(BoxStyle(on: confirmErase, fill: T.rec, onText: .white)).frame(width: 110, height: 40)
+            }
+            Row(label: "Microphone and input") {
+                Button("INPUT") { store.sheet = .input }.buttonStyle(BoxStyle()).frame(width: 110, height: 40)
             }
             Row(label: "Loop settings") {
                 Button("LOOP") { store.sheet = .loop }.buttonStyle(BoxStyle()).frame(width: 110, height: 40)
