@@ -81,10 +81,11 @@ final class TrackChain {
 
 /// The audio engine: playback of four tracks, a gapless loop, the click, recording and the bounce.
 final class Engine {
-    let engine = AVAudioEngine()
+    private(set) var engine = AVAudioEngine()
     private(set) var chains: [TrackChain] = []
-    private let clickPlayer = AVAudioPlayerNode()
-    private let monitorMix = AVAudioMixerNode()
+    private var clickPlayer = AVAudioPlayerNode()
+    private var monitorMix = AVAudioMixerNode()
+    private var inputTapped = false
     private(set) var sampleRate: Double = 48000
     private(set) var format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
     private(set) var hasInput = false
@@ -135,10 +136,17 @@ final class Engine {
         }
     }
 
-    func start(input: InputChoice, monitor: Bool) {
+    /// Builds the audio engine. `useMic: false` starts without the microphone (used after a failed start).
+    func start(input: InputChoice, monitor: Bool, useMic: Bool = true) {
         stop()
         teardown()
         Engine.configureSession(input)
+        // A brand-new engine every time, made after the session is set up, so it sees the mic's real
+        // format. (Reusing the old one after a mic change gave it a stale sample rate, and iOS closes
+        // the app when a recording tap doesn't match the hardware.)
+        engine = AVAudioEngine()
+        clickPlayer = AVAudioPlayerNode()
+        monitorMix = AVAudioMixerNode()
         let outFmt = engine.outputNode.outputFormat(forBus: 0)
         let newRate = outFmt.sampleRate > 0 ? outFmt.sampleRate : AVAudioSession.sharedInstance().sampleRate
         if newRate != sampleRate && newRate > 0 {
@@ -154,17 +162,20 @@ final class Engine {
         engine.attach(clickPlayer)
         engine.connect(clickPlayer, to: engine.mainMixerNode, format: format)
         hasInput = false
-        let inFmt = engine.inputNode.outputFormat(forBus: 0)
-        if inFmt.sampleRate > 0 && inFmt.channelCount > 0 {
-            inputRate = inFmt.sampleRate
-            engine.attach(monitorMix)
-            engine.connect(engine.inputNode, to: monitorMix, format: inFmt)
-            engine.connect(monitorMix, to: engine.mainMixerNode, format: nil)
-            monitorMix.outputVolume = monitor ? 1 : 0
-            engine.inputNode.installTap(onBus: 0, bufferSize: 2048, format: inFmt) { [weak self] buf, when in
-                self?.input(buf, when)
+        if useMic {
+            let hw = engine.inputNode.inputFormat(forBus: 0)        // the mic's format right now
+            if hw.sampleRate > 0 && hw.channelCount > 0 {
+                inputRate = hw.sampleRate
+                engine.attach(monitorMix)
+                engine.connect(engine.inputNode, to: monitorMix, format: hw)
+                engine.connect(monitorMix, to: engine.mainMixerNode, format: nil)
+                monitorMix.outputVolume = monitor ? 1 : 0
+                engine.inputNode.installTap(onBus: 0, bufferSize: 2048, format: hw) { [weak self] buf, when in
+                    self?.input(buf, when)
+                }
+                inputTapped = true
+                hasInput = true
             }
-            hasInput = true
         }
         apply(clock)
         engine.prepare()
@@ -173,7 +184,7 @@ final class Engine {
 
     private func teardown() {
         engine.stop()
-        engine.inputNode.removeTap(onBus: 0)
+        if inputTapped { engine.inputNode.removeTap(onBus: 0); inputTapped = false }
         for c in chains { c.detach(from: engine) }
         chains = []
         for n in [clickPlayer, monitorMix] as [AVAudioNode] where engine.attachedNodes.contains(n) { engine.detach(n) }

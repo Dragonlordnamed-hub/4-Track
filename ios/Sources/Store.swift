@@ -38,8 +38,9 @@ final class Store: ObservableObject {
         loadIndex()
         loadDevice()
         let nc = NotificationCenter.default
-        nc.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine.engine, queue: .main) { [weak self] _ in
-            self?.audioChanged()
+        nc.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { [weak self] n in
+            guard let self, (n.object as AnyObject?) === self.engine.engine else { return }   // only the live engine
+            self.audioChanged()
         }
         nc.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] n in
             guard let self, let raw = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
@@ -52,8 +53,13 @@ final class Store: ObservableObject {
         AVAudioSession.sharedInstance().requestRecordPermission { ok in
             DispatchQueue.main.async {
                 self.micAllowed = ok
-                self.startAudio()
+                let crashedLastTime = FileManager.default.fileExists(atPath: self.startingFlag.path)
+                self.startAudio(useMic: !crashedLastTime)
                 self.loadSong(self.index.current)
+                if crashedLastTime {
+                    self.device.monitor = false
+                    self.show("4-Track closed last time while opening the mic, so it started with the mic off. Tap IN › Reset audio to turn it on.")
+                }
             }
         }
         timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in self?.tick() }
@@ -61,10 +67,21 @@ final class Store: ObservableObject {
 
     // MARK: audio
 
-    func startAudio() {
-        engine.start(input: device.input, monitor: device.monitor)
+    /// A file that exists only while the audio is starting. If it's still there at the next launch,
+    /// the last start closed the app, so that launch starts with the mic off instead of crashing again.
+    var startingFlag: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("audio-starting")
+    }
+
+    func startAudio(useMic: Bool = true) {
+        let flag = startingFlag
+        try? Data().write(to: flag)
+        engine.start(input: device.input, monitor: device.monitor, useMic: useMic)
         engine.apply(song)
         playing = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { try? FileManager.default.removeItem(at: flag) }
     }
 
     /// iOS stops the engine when headphones or mics change. Rebuild it (but never more than a few times in a row).

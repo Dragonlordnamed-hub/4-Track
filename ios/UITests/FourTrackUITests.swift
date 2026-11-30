@@ -129,4 +129,22 @@ final class FourTrackUITests: XCTestCase {
         shot("11-songs-list")
         el("done").tap()
     }
+
+    func test6_SwitchMicsThenReopen() {
+        for _ in 0..<2 {
+            el("input").tap()
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Headset mic'")).firstMatch.tap()
+            sleep(2)
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'iPhone mic'")).firstMatch.tap()
+            sleep(2)
+            el("done").tap()
+        }
+        // reopen: the app must start again with the saved mic choice
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(el("play").waitForExistence(timeout: 10), "the app didn't reopen after switching mics")
+        el("input").tap()
+        XCTAssertTrue(el("done").waitForExistence(timeout: 3), "input panel didn't open after reopening")
+        shot("12-input-after-reopen")
+    }
 }
