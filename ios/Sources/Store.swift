@@ -82,13 +82,54 @@ final class Store: ObservableObject {
         return dir.appendingPathComponent("audio-starting")
     }
 
-    func startAudio(useMic: Bool = true) {
+    /// Starts the audio. iOS takes a moment to switch to the iPhone mic; an engine built before the switch
+    /// settles reports "running" but gets no mic audio at all. So: set up the session, wait until the route
+    /// shows the chosen mic, build the engine, then check mic audio really arrives, and rebuild (up to 3 tries,
+    /// waiting longer each time) if it doesn't.
+    private var startGen = 0
+
+    func startAudio(useMic: Bool = true, attempt: Int = 1, done: (() -> Void)? = nil) {
+        startGen += 1
+        let gen = startGen                                  // a newer start makes this one stand down
         let flag = startingFlag
         try? Data().write(to: flag)
-        engine.start(input: device.input, monitor: device.monitor, useMic: useMic)
-        engine.apply(song)
+        engine.stop()
         playing = false
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { try? FileManager.default.removeItem(at: flag) }
+        Engine.configureSession(device.input)
+        waitForRoute(until: Date().addingTimeInterval(1.5), settle: 0.3 * Double(attempt)) { [weak self] in
+            guard let self, self.startGen == gen else { return }
+            self.engine.start(input: self.device.input, monitor: self.device.monitor, useMic: useMic, configure: false)
+            self.engine.apply(self.song)
+            self.playing = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { try? FileManager.default.removeItem(at: flag) }
+            guard useMic, self.engine.hasInput else { done?(); return }
+            let blocks0 = self.engine.inputBlocks
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                guard let self, self.startGen == gen else { return }
+                if self.engine.inputBlocks == blocks0 && !self.recording {
+                    if attempt < 3 { self.startAudio(useMic: true, attempt: attempt + 1, done: done); return }
+                    self.micStuck = true
+                    self.show("iOS isn't sending the \(self.routeInput) to the app. Tap IN › Headset mic, or plug in wired earphones.")
+                } else {
+                    self.micStuck = false
+                }
+                done?()
+            }
+        }
+    }
+
+    /// True when the last start got no mic audio even after retrying.
+    @Published var micStuck = false
+
+    private func waitForRoute(until: Date, settle: Double, then: @escaping () -> Void) {
+        let s = AVAudioSession.sharedInstance()
+        let wantBuiltIn = device.input == .iphone && (s.availableInputs ?? []).contains { $0.portType == .builtInMic }
+        let ready = !wantBuiltIn || s.currentRoute.inputs.contains { $0.portType == .builtInMic }
+        if ready || Date() > until {
+            DispatchQueue.main.asyncAfter(deadline: .now() + settle, execute: then)   // let the switch finish
+        } else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.waitForRoute(until: until, settle: settle, then: then) }
+        }
     }
 
     /// iOS stops the engine when headphones or mics change. Rebuild it (but never more than a few times in a row).
@@ -105,8 +146,10 @@ final class Store: ObservableObject {
         restarts = []
         if recording { finishRecording() }
         engine.stop()
-        startAudio()
-        show("Audio reset. Recording from \(routeInput).")
+        startAudio { [weak self] in
+            guard let self, !self.micStuck else { return }
+            self.show("Audio reset. Recording from \(self.routeInput).")
+        }
     }
 
     var routeInput: String { AVAudioSession.sharedInstance().currentRoute.inputs.first?.portName ?? "no mic" }
@@ -118,8 +161,10 @@ final class Store: ObservableObject {
         restarts = []
         if recording { finishRecording() }
         engine.stop()
-        startAudio()
-        show("Recording from \(routeInput), playing to \(routeOutput).")
+        startAudio { [weak self] in
+            guard let self, !self.micStuck else { return }
+            self.show("Recording from \(self.routeInput), playing to \(self.routeOutput).")
+        }
     }
 
     func setMonitor(_ on: Bool) {
@@ -317,7 +362,8 @@ final class Store: ObservableObject {
                 : loudest < 1e-5 ? "iOS sent audio, but it was pure silence."
                 : db < -50 ? "Very quiet: is the right mic chosen?"
                 : "The mic works."
-            self.micTestResult = "Mic: \(self.routeInput) · \(self.engine.inputFormatText)\n"
+            let s = AVAudioSession.sharedInstance()
+            self.micTestResult = "Mic: \(self.routeInput) · \(self.engine.inputFormatText) (iOS \(Int(s.sampleRate)) Hz)\n"
                 + "Playing to: \(self.routeOutput)\n"
                 + "\(blocks) blocks in 3 s · loudest \(db == -999 ? "silent" : "\(db) dB")\n"
                 + verdict
@@ -352,7 +398,8 @@ final class Store: ObservableObject {
     func snap(_ t: Double) -> Double { song.loop.snap ? max(0, (t / song.barDur).rounded() * song.barDur) : max(0, t) }
     var minLoop: Double { song.loop.snap ? song.barDur : 0.25 }
     var loopLabel: String {
-        song.loop.snap ? "bars \(barOf(song.loop.a))–\(barOf(song.loop.b) - 1)"
+        let first = barOf(song.loop.a), last = barOf(song.loop.b) - 1
+        return song.loop.snap ? (first >= last ? "bar \(first)" : "bars \(first)–\(last)")
                        : "\(Fx.time1(song.loop.a))–\(Fx.time1(song.loop.b))"
     }
 

@@ -137,10 +137,10 @@ final class Engine {
     }
 
     /// Builds the audio engine. `useMic: false` starts without the microphone (used after a failed start).
-    func start(input: InputChoice, monitor: Bool, useMic: Bool = true) {
+    func start(input: InputChoice, monitor: Bool, useMic: Bool = true, configure: Bool = true) {
         stop()
         teardown()
-        Engine.configureSession(input)
+        if configure { Engine.configureSession(input) }
         // A brand-new engine every time, made after the session is set up, so it sees the mic's real
         // format. (Reusing the old one after a mic change gave it a stale sample rate, and iOS closes
         // the app when a recording tap doesn't match the hardware.)
