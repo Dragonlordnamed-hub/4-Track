@@ -438,8 +438,9 @@ final class Store: ObservableObject {
         if recording {
             return "Recording \(song.tracks[engine.recTrack].name)" + (engine.recordUntil != nil ? " · stops at the loop end" : " · tap ■ to punch out")
         }
-        guard let a = song.armed else { return "Tap R on a strip to arm it" }
-        if engine.songDuration == 0 { return "\(song.tracks[a].name) armed · tap the red square to record" }
-        return "\(song.tracks[a].name) armed" + (song.loop.on ? " · loop \(loopLabel)" : "")
+        let loopNote = song.loop.on ? " · loop \(loopLabel)" : ""          // 3. always say when the loop is on
+        guard let a = song.armed else { return "Tap R on a strip to arm it" + loopNote }
+        if engine.songDuration == 0 && !song.loop.on { return "\(song.tracks[a].name) armed · tap the red square to record" }
+        return "\(song.tracks[a].name) armed" + loopNote
     }
 }

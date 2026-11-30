@@ -45,7 +45,7 @@ final class FourTrackUITests: XCTestCase {
         for id in ["help", "songs", "menu", "click", "tempo", "loop", "input", "start", "back15", "play", "fwd15", "record"] { tappable(id) }
         tappable("scrub", minW: 100, minH: 20)
         for i in 0..<4 {
-            for p in ["track", "pan", "arm", "mute", "solo"] { tappable("\(p)\(i)") }
+            for p in ["track", "pan", "arm", "mute", "solo"] { tappable("\(p)\(i)", minH: 32) }
             tappable("fader\(i)", minW: 28, minH: 120)
             tappable("meter\(i)", minW: 10, minH: 120)
         }
@@ -103,7 +103,7 @@ final class FourTrackUITests: XCTestCase {
 
     func test4_EightTracks() {
         el("menu").tap()
-        app.buttons["8"].firstMatch.tap()
+        el("tracks8").tap()
         el("done").tap()
         tappable("bank0")
         tappable("bank1")
@@ -116,7 +116,7 @@ final class FourTrackUITests: XCTestCase {
         XCTAssertTrue(el("bank1").label.contains("●"), "bank 5–8 should show it holds the armed track")
         shot("10-tracks-1-4")
         el("menu").tap()
-        app.buttons["4"].firstMatch.tap()
+        el("tracks4").tap()
         el("done").tap()
         XCTAssertFalse(el("bank0").exists, "4 tracks should hide the banks")
     }

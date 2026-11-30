@@ -56,7 +56,10 @@ struct Header: View {
             Button { store.toggleSheet(.help) } label: { Text("?").font(T.mono(19)).frame(width: 44, height: 44) }
                 .accessibilityIdentifier("help")
             Spacer()
-            Button { store.toggleSheet(.songs) } label: { Text(store.songName).font(T.mono(17)).lineLimit(1) }
+            Button { store.toggleSheet(.songs) } label: {
+                Text(store.songName).font(T.mono(17)).lineLimit(1)
+                    .padding(.horizontal, 12).frame(minHeight: 44).contentShape(Rectangle())
+            }
                 .accessibilityIdentifier("songs")
             Spacer()
             Button { store.toggleSheet(.menu) } label: {
@@ -111,11 +114,11 @@ struct StripView: View {
         VStack(spacing: 10) {
             Button { store.toggleSheet(.track(i)) } label: {
                 ZStack(alignment: .topLeading) {
-                    Color.clear.frame(height: 24)
+                    Color.clear.frame(height: 34)
                         .overlay(alignment: .top) { Rectangle().fill(T.ink).frame(height: 1.5) }
                         .overlay(alignment: .trailing) { Rectangle().fill(T.ink).frame(width: 1.5) }
-                    Text("\(i + 1)").font(T.mono(12, .medium))
-                        .frame(minWidth: 20, minHeight: 20)
+                    Text("\(i + 1)").font(T.mono(13, .medium))
+                        .frame(minWidth: 26, minHeight: 26)
                         .background(T.bg)
                         .overlay(Rectangle().stroke(T.ink, lineWidth: 1.5))
                         .padding(.leading, 4)
@@ -569,7 +572,14 @@ struct MenuPanel: View {
                 .buttonStyle(BoxStyle(on: confirmErase, fill: T.rec, onText: .white)).frame(width: 110, height: 40)
             }
             Row(label: "Tracks in this song") {
-                Seg(values: [4, 8], label: { "\($0)" }, selection: Binding(get: { store.song.trackCount }, set: { store.setTrackCount($0) }))
+                HStack(spacing: 6) {
+                    ForEach([4, 8], id: \.self) { n in
+                        Button("\(n)") { store.setTrackCount(n) }
+                            .buttonStyle(BoxStyle(on: store.song.trackCount == n))
+                            .frame(width: 50, height: 38)
+                            .accessibilityIdentifier("tracks\(n)")
+                    }
+                }
             }
             Row(label: "Microphone and input") {
                 Button("INPUT") { store.sheet = .input }.buttonStyle(BoxStyle()).frame(width: 110, height: 40)
