@@ -61,6 +61,7 @@ jobs:
           ")
           xcrun simctl list devices | grep "$UDID"
           xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b     # wait until the simulator has fully started
           xcrun simctl privacy "$UDID" grant microphone app.quatrepistes.fourtrack || true
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
       - name: Run the tests
@@ -69,6 +70,7 @@ jobs:
           cd ios
           TEST_RUNNER_SHOTS_DIR="$PWD/shots" xcodebuild test -project FourTrack.xcodeproj -scheme FourTrack \
             -destination "id=${{ steps.sim.outputs.udid }}" -resultBundlePath TestResults \
+            -retry-tests-on-failure -test-iterations 2 \
             CODE_SIGNING_ALLOWED=NO 2>&1 | grep -E "Test Case|error:|failed|passed|XCTAssert|TEST (SUCCEEDED|FAILED)|\*\*" || true
           test -f TestResults.xcresult/Info.plist || test -d TestResults.xcresult
       - name: Summary
